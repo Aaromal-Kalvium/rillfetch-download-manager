@@ -2569,6 +2569,7 @@ impl App {
 
     /// Start or resume a download; `show` opens its progress dialog (IDM's default).
     fn start(&mut self, id: u64, show: bool) {
+        self.dashboard.requested.remove(&id);
         self.stopped_by_hand.remove(&id);
         let rt = self.rt.clone();
         let Some(item) = self.item(id) else { return };
@@ -2760,6 +2761,7 @@ impl App {
     /// The user's Stop (or Pause): it stays stopped, even in a queue that is running (#341).
     fn stop_by_hand(&mut self, id: u64) {
         self.stop(id);
+        self.dashboard.requested.remove(&id);
         self.stopped_by_hand.insert(id);
     }
 
@@ -2798,6 +2800,8 @@ impl App {
     /// too: a finished file, or the data so far (a torrent's files when its session runs).
     fn remove_download(&mut self, id: u64, files: bool) {
         if self.item(id).is_some_and(|i| i.live.is_none()) {
+            self.dashboard.requested.remove(&id);
+            self.stopped_by_hand.remove(&id);
             if let Some(spec) = self.item(id).and_then(|i| i.torrent.clone()) {
                 self.torrent_host.forget(&self.rt, &spec.hash, files);
             } else if files
@@ -4909,16 +4913,15 @@ impl App {
         if !self.queues[q].running {
             self.sound(2);
         }
+        // Starting another batch must not release user pauses in the same queue.
         self.queues[q].running = true;
-        for id in &self.queues[q].items {
-            self.stopped_by_hand.remove(id);
-        }
         self.tick_queues();
     }
 
     fn stop_queue(&mut self, q: usize) {
         self.queues[q].running = false;
         for id in self.queues[q].items.clone() {
+            self.dashboard.requested.remove(&id);
             self.stop(id);
         }
     }
@@ -4935,7 +4938,11 @@ impl App {
     fn member_of(&self, i: &Item, now: Instant) -> Member {
         let id = i.id;
         match i.status {
-            Status::Stopped if self.stopped_by_hand.contains(&id) => Member::Held,
+            Status::Stopped | Status::Queued | Status::Error
+                if self.stopped_by_hand.contains(&id) =>
+            {
+                Member::Held
+            }
             Status::Queued | Status::Stopped => Member::Waiting,
             Status::Downloading => Member::Running,
             Status::Complete => Member::Complete,
@@ -4943,6 +4950,81 @@ impl App {
                 let long_ago = now.checked_sub(queue::RETRY_DELAY).unwrap_or(now);
                 let (at, tries) = self.failures.get(&id).copied().unwrap_or((long_ago, 0));
                 Member::Failed { at, tries }
+            }
+        }
+    }
+
+    // Request only the chosen downloads. A stopped queue stays stopped for every other file.
+    fn control_files(&mut self, ids: &[u64], resume: bool) {
+        let ids: std::collections::HashSet<_> = ids.iter().copied().collect();
+        for item in &mut self.items {
+            let id = item.id;
+            if !ids.contains(&id) || item.status == Status::Complete {
+                continue;
+            }
+            if resume {
+                if !item.can_start() {
+                    continue;
+                }
+                self.stopped_by_hand.remove(&id);
+                self.failures.remove(&id);
+                item.status = Status::Queued;
+                self.dashboard.requested.insert(id);
+            } else {
+                self.stopped_by_hand.insert(id);
+                self.dashboard.requested.remove(&id);
+                self.dashboard.rebinding.remove(&id);
+                if let Some(live) = &item.live {
+                    live.dl.cancel();
+                } else if item.status == Status::Queued {
+                    item.status = Status::Stopped;
+                }
+            }
+        }
+        if !resume {
+            self.quota.held.retain(|id| !ids.contains(id));
+        }
+        self.dirty = true;
+    }
+
+    // Standalone downloads can also be selected. Give them the main queue's concurrency cap.
+    fn start_requested(&mut self, now: Instant) {
+        if self.dashboard.requested.is_empty() || (self.settings.limits_on && self.quota.blocked) {
+            return;
+        }
+        let members = self.members(now);
+        self.dashboard
+            .requested
+            .retain(|id| matches!(members.get(id), Some(Member::Waiting)));
+        let mut left = self.dashboard.requested.clone();
+        left.extend(self.items.iter().filter(|i| i.live.is_some()).map(|i| i.id));
+        for q in &self.queues {
+            for id in &q.items {
+                left.remove(id);
+            }
+        }
+        let mut starts = Vec::new();
+        for (index, q) in self.queues.iter().enumerate() {
+            let mut scoped = q.clone();
+            if index == 0 {
+                scoped.items.extend(left.iter().copied());
+            }
+            starts.extend(queue::to_start(
+                &scoped,
+                |id| {
+                    let m = member_in(&members, id);
+                    if m == Member::Running || self.dashboard.requested.contains(&id) {
+                        m
+                    } else {
+                        Member::Held
+                    }
+                },
+                now,
+            ));
+        }
+        for id in starts {
+            if self.dashboard.requested.contains(&id) {
+                self.start(id, false);
             }
         }
     }
@@ -4986,6 +5068,7 @@ impl App {
                 self.queue_done(q);
             }
         }
+        self.start_requested(now);
         // The next wake follows the schedules (set again when they change), and a queue that
         // wakes the computer keeps it awake while it runs (#142).
         self.wake.sync(&self.queues);
@@ -6623,16 +6706,33 @@ impl App {
             self.jetril_home(ui, full);
             return;
         }
+        let colors = crate::theme::colors();
+        let strip = egui::Rect::from_min_size(full.min, egui::vec2(full.width(), 42.));
+        ui.painter().rect_filled(strip, 0, colors.window);
+        ui.painter().hline(
+            strip.x_range(),
+            strip.bottom() - 1.,
+            egui::Stroke::new(1., colors.group_line),
+        );
+        if full.width() > 390. {
+            ui.painter().text(
+                strip.left_center() + egui::vec2(177., 0.),
+                egui::Align2::LEFT_CENTER,
+                "Advanced view",
+                egui::FontId::new(16., egui::FontFamily::Name("Heading".into())),
+                colors.text,
+            );
+        }
         if ui
             .put(
-                egui::Rect::from_min_size(full.min, egui::vec2(150.0, 25.0)),
-                egui::Button::new("Back to Jetril"),
+                egui::Rect::from_min_size(full.min + egui::vec2(10., 7.), egui::vec2(150.0, 27.0)),
+                egui::Button::new("Back to downloads"),
             )
             .clicked()
         {
             self.dashboard.advanced = false;
         }
-        full.min.y += 28.0;
+        full.min.y += 42.0;
         let o = full.min;
         let (w, h) = (full.width(), full.height());
         let mut chosen: Option<(Cmd, Option<u64>)> = None;
@@ -7313,7 +7413,7 @@ impl App {
         let dt = self
             .drop_target
             .get_or_insert_with(|| crate::droptarget::DropTarget::new(pos));
-        let icon = egui::include_image!("../assets/icons/app/mdm-48.png");
+        let icon = egui::include_image!("../assets/icons/app/jetril-48.png");
         for ev in dt.show(ctx, &icon) {
             use crate::droptarget::Event;
             match ev {
@@ -7810,7 +7910,9 @@ impl App {
         self.dirty = true;
         // Start runs the main queue (its files at once, as Options → Queue sets).
         if start && !added.is_empty() {
-            self.start_queue(0);
+            // Importing another batch must not release a package paused by hand.
+            self.queues[0].running = true;
+            self.tick_queues();
         }
     }
 
@@ -9503,6 +9605,33 @@ fn batch_crash_restart() {
             );
         }
         assert_eq!(ids.len(), 400);
+        if phase == "verify" {
+            let first = app.items[0].package.as_ref().unwrap().id;
+            let group: Vec<_> = app
+                .items
+                .iter()
+                .filter(|i| i.package.as_ref().unwrap().id == first)
+                .map(|i| i.id)
+                .collect();
+            assert_eq!(group.len(), 200);
+            app.control_files(&group, false);
+            let now = Instant::now();
+            let members = app.members(now);
+            assert!(
+                group
+                    .iter()
+                    .all(|id| member_in(&members, *id) == Member::Held)
+            );
+            let next = queue::to_start(&app.queues[0], |id| member_in(&members, id), now);
+            assert!(!next.is_empty() && next.iter().all(|id| !group.contains(id)));
+            app.control_files(&group[..1], true);
+            let members = app.members(now);
+            assert_eq!(member_in(&members, group[0]), Member::Waiting);
+            assert_eq!(member_in(&members, group[1]), Member::Held);
+            app.control_files(&group, true);
+            assert_eq!(app.dashboard.requested.len(), 200);
+            assert!(!app.queues[0].running);
+        }
         assert_eq!(app.queues[0].items.len(), 400);
         for id in &app.queues[0].items {
             assert!(ids.remove(id));
@@ -9672,5 +9801,180 @@ fn live_limits_restart() {
                 .unwrap()
                 .success()
         );
+    }
+}
+
+#[test]
+fn live_package_pause() {
+    use mdm_labserver::{Config, Faults, LabServer, content};
+    use std::time::{Duration, Instant};
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    if std::env::var_os("JETRIL_PACKAGE_TEST").is_none() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("data");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("package-test"), b"").unwrap();
+        let exe = temp.path().join("PackageTest.exe");
+        std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+        assert!(
+            std::process::Command::new(exe)
+                .args(["--exact", "app::live_package_pause", "--nocapture"])
+                .env("JETRIL_PACKAGE_TEST", "1")
+                .env("MDM_OFFSCREEN", "1")
+                .env("MDM_DATA_DIR", dir)
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    let dir = mdm_ipc::portable_dir().unwrap();
+    assert_eq!(mdm_ipc::data_dir().unwrap(), dir);
+    assert!(dir.join("package-test").exists());
+    let server = rt
+        .block_on(LabServer::start(Config {
+            faults: Faults::parse("rate=1M").unwrap(),
+            ..Default::default()
+        }))
+        .unwrap();
+    let ctx = egui::Context::default();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut app = App::new(
+        &ctx,
+        rt.handle().clone(),
+        rx,
+        ipc::Sink::new(tx, std::sync::Arc::new(|| {})),
+        store::load(),
+        crate::Start::Shown,
+    );
+    crate::theme::interface_fonts(&ctx);
+    app.settings.combine_networks = false;
+    app.settings.max_connections = 1;
+    app.settings.proxy_mode = 0;
+    app.queues[0].files_at_once = 2;
+    for id in 1..=4 {
+        let name = format!("part{id}.bin");
+        let mut file = Item::new(
+            id,
+            server
+                .url(&format!("/gen/4M/{name}?seed=23"))
+                .parse()
+                .unwrap(),
+            dir.join(&name),
+            Category::of(&name),
+        );
+        file.package = Some(model::PackageTag {
+            id: 1 + (id - 1) % 2,
+            name: "Same name".into(),
+            ..Default::default()
+        });
+        file.status = Status::Queued;
+        app.items.push(file);
+        app.queues[0].items.push(id);
+    }
+    app.next_id = 5;
+    let wait = |app: &mut App, condition: &dyn Fn(&App) -> bool| {
+        let start = Instant::now();
+        loop {
+            app.poll(&ctx);
+            assert!(app.items.iter().filter(|i| i.live.is_some()).count() <= 2);
+            if condition(app) {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(25),
+                "{:?}",
+                app.items
+                    .iter()
+                    .map(|i| (&i.status, i.downloaded, &i.error))
+                    .collect::<Vec<_>>()
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+    // Drive the visible button through egui, including hit testing and dispatch.
+    let click = |app: &mut App, label: &str| {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400., 1100.));
+        let mut frame = |events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.jetril_home(ui, screen),
+            )
+        };
+        let _ = frame(vec![]);
+        let out = frame(vec![]);
+        let pos = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing {label}, visible text: {:?}",
+                    out.shapes
+                        .iter()
+                        .filter_map(|s| match &s.shape {
+                            egui::Shape::Text(t) => Some(t.galley.text()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                )
+            });
+        let _ = frame(vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let _ = frame(vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }]);
+        }
+    };
+    click(&mut app, "+");
+    click(&mut app, "Pause file");
+    assert_eq!(app.items[0].status, Status::Stopped);
+    assert!(app.items[1..].iter().all(|i| i.status == Status::Queued));
+    click(&mut app, "Resume file");
+    assert_eq!(app.items[0].status, Status::Downloading);
+    assert!(app.items[1..].iter().all(|i| i.status == Status::Queued));
+    click(&mut app, "−");
+    app.start_queue(0);
+    wait(&mut app, &|a| {
+        a.items[..2].iter().all(|i| i.downloaded > 65536)
+    });
+    click(&mut app, "Pause package");
+    assert!(app.stopped_by_hand.contains(&1) && app.stopped_by_hand.contains(&3));
+    wait(&mut app, &|a| a.items[0].live.is_none());
+    let paused = app.items[0].downloaded;
+    let before = app.items[1].downloaded;
+    app.start_queue(0);
+    wait(&mut app, &|a| a.items[1].downloaded > before + 262144);
+    assert_eq!(app.items[0].downloaded, paused);
+    assert!(app.items[0].live.is_none() && app.items[2].live.is_none());
+    assert!(app.items[1].live.is_some() && app.items[3].live.is_some());
+    eprintln!(
+        "Paused package stayed at {paused} bytes, unrelated file advanced from {before} to {}",
+        app.items[1].downloaded
+    );
+    click(&mut app, "Resume package");
+    wait(&mut app, &|a| {
+        a.items.iter().all(|i| i.status == Status::Complete)
+    });
+    let mut want = vec![0; 4 << 20];
+    content::fill(23, 0, &mut want);
+    for file in &app.items {
+        assert!(std::fs::read(&file.dest).unwrap() == want);
     }
 }

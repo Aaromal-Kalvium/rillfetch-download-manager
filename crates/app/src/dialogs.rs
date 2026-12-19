@@ -305,6 +305,91 @@ enum Kind {
     },
 }
 
+/// Keep the native form's coordinates intact inside a padded, scrollable canvas.
+/// Titles describe the task, with the window manager retaining the original caption.
+struct DialogLayout {
+    size: [f32; 2],
+    inset: f32,
+    title: Option<&'static str>,
+}
+
+impl DialogLayout {
+    fn new(id: &str, client: [f32; 2], enabled: bool) -> Self {
+        if !enabled || id == "options" || id == "grabber" {
+            return Self {
+                size: client,
+                inset: 0.,
+                title: None,
+            };
+        }
+        let title = match id {
+            "add-url" => Some("Advanced download"),
+            "file-info" => Some("Save download"),
+            "add-torrent" => Some("Choose torrent contents"),
+            "torrent-settings" => Some("BitTorrent preferences"),
+            "add-trackers" => Some("Tracker addresses"),
+            "scheduler" => Some("Queue schedule"),
+            "video-helpers" => Some("Video tools"),
+            "batch" => Some("Batch downloads"),
+            _ if id.starts_with("torrent-files-") => Some("Files to download"),
+            _ if id.starts_with("properties-") => Some("Download properties"),
+            _ => None,
+        };
+        let inset = if client[0] >= 400. { 10. } else { 6. };
+        Self {
+            size: [
+                client[0] + 2. * inset,
+                client[1] + 2. * inset + if title.is_some() { 42. } else { 0. },
+            ],
+            inset,
+            title,
+        }
+    }
+    fn paint(&self, ui: &mut Ui, origin: Pos2) -> Pos2 {
+        if self.inset == 0. {
+            return origin;
+        }
+        let mut o = origin + egui::Vec2::splat(self.inset);
+        if let Some(label) = self.title {
+            let p = ui.painter();
+            let c = crate::theme::colors();
+            let _surface = winui::Surface::enter(origin.x, origin.x + self.size[0]);
+            winui::text_font(
+                p,
+                egui::FontId::new(18., egui::FontFamily::Name("Heading".into())),
+                o.x + 10.,
+                o.y + 23.,
+                crate::i18n::t(label),
+                c.text,
+            );
+            p.hline(
+                origin.x..=origin.x + self.size[0],
+                o.y + 36.,
+                egui::Stroke::new(1., c.group_line),
+            );
+            o.y += 42.;
+        }
+        o
+    }
+}
+
+#[test]
+fn desktop_dialog_insets_preserve_content() {
+    for (id, height) in [
+        ("add-url", 155.),
+        ("properties-9", 155.),
+        ("torrent-files-4", 155.),
+        ("other", 113.),
+        ("grabber", 93.),
+        ("options", 93.),
+    ] {
+        let client = [560., 93.];
+        let form = DialogLayout::new(id, client, true);
+        assert_eq!(form.size[1], height);
+        assert_eq!(form.size[0] - 2. * form.inset, client[0]);
+        assert_eq!(DialogLayout::new(id, client, false).size, client);
+    }
+}
 #[allow(clippy::too_many_arguments)]
 fn dialog_window<T>(
     ctx: &egui::Context,
@@ -329,7 +414,8 @@ fn dialog_window<T>(
     } else {
         0.0
     };
-    let outer = [client[0], client[1] + caption_h];
+    let layout = DialogLayout::new(id, client, crate::theme::jetril() && kind == Kind::Plain);
+    let outer = [layout.size[0], layout.size[1] + caption_h];
     // As large as the screen allows at the interface size (#262): the rest scrolls.
     let shown = shown_size(ctx, outer);
     let vid = ViewportId::from_hash_of(id);
@@ -399,7 +485,8 @@ fn dialog_window<T>(
                     ui.max_rect().max,
                 );
                 let mut rest = ui.new_child(egui::UiBuilder::new().max_rect(below));
-                let out = scroll(&mut rest, key, client, |ui, o| {
+                let out = scroll(&mut rest, key, layout.size, |ui, o| {
+                    let o = layout.paint(ui, o);
                     let _surface = winui::Surface::enter(o.x, o.x + client[0]);
                     body(ui, o)
                 });
@@ -625,7 +712,7 @@ impl AddUrl {
             ctx,
             "add-url",
             "Enter new address to download",
-            [560.0, 93.0],
+            [560.0, 176.0],
             false,
             winui::BG(),
             |ui, o| {
@@ -638,7 +725,7 @@ impl AddUrl {
                     crate::i18n::t("Address"),
                     winui::TEXT(),
                 );
-                let addr_rc = r(o, 68.0, 11.0, 396.0, 21.0);
+                let addr_rc = r(o, 88.0, 9.0, 460.0, 26.0);
                 let addr = winui::combo_edit(ui, addr_rc, &mut self.address);
                 // An error about the address goes once it is edited.
                 if addr.changed() {
@@ -683,7 +770,7 @@ impl AddUrl {
 
                 winui::group_box(
                     &p,
-                    r(o, 11.0, 45.0, 453.0, 40.0),
+                    r(o, 11.0, 74.0, 537.0, 50.0),
                     Some(winui::caption_gap(
                         &p,
                         o.x + 20.0,
@@ -694,7 +781,7 @@ impl AddUrl {
                 );
                 winui::checkbox(
                     ui,
-                    o + vec2(20.0, 39.0),
+                    o + vec2(20.0, 68.0),
                     &mut self.auth,
                     "Use authorization",
                     true,
@@ -705,24 +792,24 @@ impl AddUrl {
                     winui::TEXT_DISABLED()
                 };
                 // i18n: noun: the user name and password section
-                winui::text(&p, o.x + 84.0, o.y + 69.0, crate::i18n::t("Login"), label);
+                winui::text(&p, o.x + 20.0, o.y + 104.0, crate::i18n::t("Login"), label);
                 winui::edit(
                     ui,
-                    r(o, 116.0, 55.0, 117.0, 23.0),
+                    r(o, 88.0, 88.0, 171.0, 26.0),
                     &mut self.login,
                     self.auth,
                     false,
                 );
                 winui::text(
                     &p,
-                    o.x + 289.0,
-                    o.y + 69.0,
+                    o.x + 274.0,
+                    o.y + 104.0,
                     crate::i18n::t("Password"),
                     label,
                 );
                 winui::edit(
                     ui,
-                    r(o, 342.0, 55.0, 113.0, 23.0),
+                    r(o, 357.0, 88.0, 184.0, 26.0),
                     &mut self.password,
                     self.auth,
                     true,
@@ -730,7 +817,7 @@ impl AddUrl {
 
                 let ok = winui::button(
                     ui,
-                    r(o, 475.0, 12.0, 79.0, 19.0),
+                    r(o, 444.0, 136.0, 104.0, 29.0),
                     "OK",
                     ButtonKind::Default,
                     false,
@@ -739,7 +826,7 @@ impl AddUrl {
                 .clicked();
                 let cancel = winui::button(
                     ui,
-                    r(o, 475.0, 40.0, 79.0, 21.0),
+                    r(o, 334.0, 136.0, 101.0, 29.0),
                     "Cancel",
                     ButtonKind::Normal,
                     false,
@@ -747,30 +834,22 @@ impl AddUrl {
                 )
                 .clicked();
                 if let Some(e) = &self.error {
-                    let red = winui::ERROR();
-                    // Ends before the OK / Cancel buttons; whole on hover when cut.
-                    // On the group box's top line, over a strip of the dialog's colour (as a
-                    // caption sits on its line), not struck through by it.
-                    let w = winui::text_width(&p, e).min(465.0 - 140.0) + 6.0;
-                    winui::fill_l(
-                        &p,
-                        o.x + 137.0,
-                        o.y + 39.0,
-                        o.x + 137.0 + w,
-                        o.y + 52.0,
-                        winui::BG(),
-                    );
                     winui::fit(
                         ui,
                         &p,
-                        o.x + 140.0,
-                        o.y + 49.0,
+                        o.x + 88.,
+                        o.y + 52.,
                         e,
-                        red,
-                        o.x + 465.0,
+                        winui::ERROR(),
+                        o.x + 548.,
                         "add-url-error",
                     );
                 }
+                p.rect_filled(
+                    r(o, 11., 127., 537., 1.),
+                    0,
+                    crate::theme::colors().group_line,
+                );
                 // Escape closes an open drop list first, then the dialog.
                 if cancel || (!list_was_open && winui::escape_pressed(ui)) {
                     return Outcome::Closed;

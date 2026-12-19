@@ -302,11 +302,13 @@ impl OptionsDialog {
     /// `Done(settings)` on OK.
     pub fn show(&mut self, ctx: &egui::Context, downloads: &std::path::Path) -> Outcome<Settings> {
         let modal = self.sub.is_some() || self.cat_edit.is_some() || self.restore_ask.is_some();
+        let rail =
+            crate::theme::jetril() && crate::dialogs::shown_size(ctx, [626., 522.])[0] >= 626.;
         let outcome = window(
             ctx,
             "options",
             "Jetril Configuration",
-            [430.0, 506.0],
+            if rail { [626., 522.] } else { [430.0, 506.0] },
             false,
             LIGHT_BG(),
             |ui, o| {
@@ -314,8 +316,29 @@ impl OptionsDialog {
                 const ORDER: [usize; 13] = [0, 1, 2, 3, 4, 12, 11, 5, 6, 7, 8, 9, 10];
                 let at = ORDER.iter().position(|p| *p == self.page).unwrap_or(0);
                 let by_key = winui::tab_keys(ui, ORDER.len(), at).map(|i| ORDER[i]);
-                if let Some(p) = tabs(ui, o, self.page).or(by_key) {
+                let clicked = if rail {
+                    navigation(ui, o, self.page)
+                } else {
+                    tabs(ui, o, self.page)
+                };
+                let o = if rail { o + egui::vec2(184., 6.) } else { o };
+                if let Some(p) = clicked.or(by_key) {
                     self.page = p;
+                }
+                if rail {
+                    let p = ui.painter();
+                    let c = crate::theme::colors();
+                    let heading = crate::i18n::t(SECTIONS[self.page]);
+                    winui::text_font(
+                        p,
+                        egui::FontId::new(19., egui::FontFamily::Name("Heading".into())),
+                        o.x + 20.,
+                        o.y + 29.,
+                        heading,
+                        c.text,
+                    );
+                    p.rect_filled(r(o, 18., 41., 394., 1.), 0, c.group_line);
+                    p.rect_filled(r(o, 18., 464., 394., 1.), 0, c.group_line);
                 }
                 match self.page {
                     0 => self.general(ui, o),
@@ -333,17 +356,34 @@ impl OptionsDialog {
                     8 => self.sounds(ui, o),
                     _ => self.regional(ui, o),
                 }
+                let cancel = rail
+                    && winui::button_light(
+                        ui,
+                        r(o, 212., 475., 91., 28.),
+                        "Cancel",
+                        ButtonKind::Normal,
+                        false,
+                    )
+                    .clicked();
                 let ok = winui::button_light(
                     ui,
-                    r(o, 269.0, 477.0, 73.0, 21.0),
-                    "OK",
+                    if rail {
+                        r(o, 312., 475., 99., 28.)
+                    } else {
+                        r(o, 269.0, 477.0, 73.0, 21.0)
+                    },
+                    if rail { "Save" } else { "OK" },
                     ButtonKind::Default,
                     false,
                 )
                 .clicked();
                 if winui::button_light(
                     ui,
-                    r(o, 350.0, 477.0, 73.0, 21.0),
+                    if rail {
+                        r(o, 18., 475., 80., 28.)
+                    } else {
+                        r(o, 350.0, 477.0, 73.0, 21.0)
+                    },
                     // i18n: noun: button that opens the help
                     "Help",
                     ButtonKind::Normal,
@@ -355,7 +395,7 @@ impl OptionsDialog {
                 }
                 if modal {
                     Outcome::Open
-                } else if winui::escape_pressed(ui) {
+                } else if cancel || winui::escape_pressed(ui) {
                     Outcome::Closed
                 } else if ok || winui::enter_pressed(ui) {
                     Outcome::Done(())
@@ -419,11 +459,14 @@ impl OptionsDialog {
     // ---- pages --------------------------------------------------------------------------
 
     fn bonding_page(&mut self, ui: &mut Ui, o: Pos2) {
+        let bounds = r(o, 24.0, 64.0, 382.0, 380.0);
         let mut panel = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(r(o, 24.0, 64.0, 382.0, 380.0))
+                .max_rect(bounds)
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
+        panel.spacing_mut().item_spacing = egui::vec2(7., 7.);
+        panel.spacing_mut().button_padding = egui::vec2(7., 3.);
         panel.checkbox(
             &mut self.s.combine_networks,
             "Automatically combine available connections",
@@ -440,8 +483,10 @@ impl OptionsDialog {
                 self.s.restore_limits();
             }
         });
-        panel.small("Unlimited also suspends saved file speed limits. Confirm with OK.");
-        panel.small("Check to include. Click Unlimited to set a budget.");
+        panel.small("Unlimited suspends saved file speed limits when you save.");
+        panel.separator();
+        panel.label(egui::RichText::new("Network adapters").strong());
+        panel.small("Select the connections to use. Click Unlimited to set a data limit.");
         let online = crate::netwatch::internet_adapters()
             .into_iter()
             .map(|a| a.name)
@@ -453,7 +498,7 @@ impl OptionsDialog {
             names.extend(saved.0.keys().cloned());
         }
         egui::ScrollArea::vertical()
-            .max_height(136.0)
+            .max_height(112.0)
             .show(&mut panel, |ui| {
                 for name in names {
                     ui.horizontal_wrapped(|ui| {
@@ -504,7 +549,7 @@ impl OptionsDialog {
         if panel.button("Include all adapters").clicked() {
             self.s.bonding_exclusions.clear();
         }
-        panel.label("Keep one included adapter unlimited. Set before starting. Budgets count accepted file bytes. Phone or ISP usage can be higher.");
+        panel.label("Keep one connection unlimited. Limits count file bytes. Your provider may count additional traffic.");
     }
 
     fn general(&mut self, ui: &mut Ui, o: Pos2) {
@@ -638,29 +683,7 @@ impl OptionsDialog {
             self.browser_rows
                 .type_to(ui, "browsers", browsers.len(), |i| browsers[i].0.clone());
         }
-        // Adding browsers and the browser menu editor are the extension's settings (M8): shown as
-        // IDM has them, not yet available.
-        let off = |ui: &mut Ui, rc: Rect, label: &str| {
-            winui::button_light(ui, rc, label, ButtonKind::Disabled, false);
-        };
-        // Both as wide as their labels in this language (#192), within the group box.
-        let [test_at, add_at] = winui::button_row(
-            &p,
-            &[
-                ("Test browser integration...", 30.0, 180.0),
-                ("Add browser...", 286.0, 106.0),
-            ],
-            8.0,
-            30.0,
-            260.0,
-        )[..] else {
-            unreachable!("two buttons")
-        };
-        off(
-            ui,
-            r(o, add_at.0, 328.0, add_at.1, 21.0),
-            crate::i18n::mark("Add browser..."),
-        );
+        let test_at = (30., 240.);
         // MDM's: what stands between a browser and MDM, checked in order.
         if winui::button_light(
             ui,
@@ -679,7 +702,7 @@ impl OptionsDialog {
         let fit_right =
             |label: &str| winui::buttons_to_right(&p, 392.0, 0.0, &[(label, 73.0)], 160.0)[0];
         let keys_at = fit_right("Keys...");
-        let label = crate::i18n::t("Customize keys to prevent or force downloading with MDM");
+        let label = crate::i18n::t("Browser capture shortcuts");
         // Inside the browsers' group box: it starts no further out than the group's frame.
         let (rect, cut) = winui::text_right_within(
             &p,
@@ -703,20 +726,13 @@ impl OptionsDialog {
         {
             self.sub = Some(Sub::Keys(self.s.capture_opened));
         }
-        let label = crate::i18n::t("Customize MDM menu items in context menu of browsers");
-        let (rect, cut) = winui::text_right(&p, o.x + 313.0, o.y + 419.0, label, LIGHT_DISABLED());
-        if cut {
-            winui::full_on_hover(ui, rect, ("general-right", 419), label);
-        }
-        // i18n: verb: edit the item
-        off(ui, r(o, 289.0, 406.0, 103.0, 21.0), "Edit...");
         // The download button over videos in the browsers (our own panel, Sub::Panels).
-        let label = crate::i18n::t("Customize MDM Download panels in browsers");
+        let label = crate::i18n::t("Video download controls");
         let panels_at = fit_right("Edit...");
         let (rect, cut) = winui::text_right(
             &p,
             o.x + panels_at.0 - 6.0,
-            o.y + 452.0,
+            o.y + 424.0,
             label,
             LIGHT_TEXT(),
         );
@@ -725,7 +741,7 @@ impl OptionsDialog {
         }
         if winui::button_light(
             ui,
-            r(o, panels_at.0, 438.0, panels_at.1, 21.0),
+            r(o, panels_at.0, 408.0, panels_at.1, 25.0),
             // i18n: verb: edit the item
             "Edit...",
             ButtonKind::Normal,
@@ -1008,36 +1024,22 @@ impl OptionsDialog {
             "Set file creation date as provided by the server",
             true,
         );
-        group(ui, o, 21.0, 334.0, 380.0, 118.0, "Temporary directory");
-        // D-004: no temporary directory — parts are written next to the file, so there is
-        // nothing to assemble at the end.
-        let none = crate::i18n::t("Not used: file parts are written next to the file");
-        let (browse_x, browse_w) =
-            winui::buttons_to_right(&p, 390.0, 0.0, &[("Browse", 73.0)], 160.0)[0];
-        readonly(ui, r(o, 30.0, 349.0, browse_x - 6.0 - 30.0, 23.0), none);
-        winui::button_light(
-            ui,
-            r(o, browse_x, 350.0, browse_w, 21.0),
-            // i18n: verb: choose a folder
-            "Browse",
-            ButtonKind::Disabled,
-            false,
-        );
+        winui::etched_h(&p, o.x + 24., o.y + 334., 370.);
         winui::paragraph(
             &p,
-            o.x + 30.0,
-            o.y + 387.0,
+            o.x + 30.,
+            o.y + 354.,
             crate::i18n::t(
-                "Mister Download Manager writes every connection straight into the final\nfile (a sparse part file next to it), so no temporary directory and no\nassembling step are needed.",
+                "Jetril saves file parts next to the destination. No separate temporary folder is required.",
             ),
             LIGHT_TEXT(),
-            o.x + 426.0,
-            13.0,
+            o.x + 390.,
+            15.,
         );
         // #93: the built-in categories by file type as shipped again (beside OK, on this page).
         if winui::button_light(
             ui,
-            r(o, 21.0, 477.0, 232.0, 21.0),
+            r(o, 24.0, 408.0, 232.0, 27.0),
             "Restore the built-in categories",
             ButtonKind::Normal,
             false,
@@ -4050,7 +4052,96 @@ fn tab_row(
         .collect()
 }
 
-/// The two-row tab strip and the page frame; returns the page clicked.
+/// Page numbers are also used by the command line and the compact tab strip.
+const SECTIONS: [&str; 13] = [
+    "General",
+    "File types",
+    "Save to",
+    "Downloads",
+    "Connection",
+    "Proxy / SOCKS",
+    "Site logins",
+    "Accounts",
+    "Sounds",
+    "Regional",
+    "Archives",
+    "Remote",
+    "Bonding",
+];
+
+fn navigation(ui: &mut Ui, o: Pos2, page: usize) -> Option<usize> {
+    let c = crate::theme::colors();
+    let p = ui.painter().clone();
+    p.rect_filled(r(o, 0., 0., 177., 522.), 0, c.field);
+    p.rect_filled(r(o, 176., 0., 1., 522.), 0, c.group_line);
+    winui::text_font(
+        &p,
+        egui::FontId::new(18., egui::FontFamily::Name("Heading".into())),
+        o.x + 20.,
+        o.y + 35.,
+        crate::i18n::t("Settings"),
+        c.text,
+    );
+    let mut next = None;
+    for (pos, id) in [0, 1, 2, 3, 4, 12, 11, 5, 6, 7, 8, 9, 10]
+        .into_iter()
+        .enumerate()
+    {
+        let gap = if pos >= 8 {
+            24.
+        } else if pos >= 4 {
+            12.
+        } else {
+            0.
+        };
+        let y = 55. + pos as f32 * 33. + gap;
+        if pos == 4 || pos == 8 {
+            p.rect_filled(r(o, 18., y - 7., 140., 1.), 0, c.group_line);
+        }
+        let rect = r(o, 9., y, 158., 30.);
+        let name = crate::i18n::t(SECTIONS[id]);
+        let resp = ui.interact(
+            rect,
+            egui::Id::unique(("preferences-section", id)),
+            egui::Sense::click(),
+        );
+        winui::expose(&resp, egui::Role::Tab, name, true, Some(id == page));
+        if page == id || resp.hovered() || resp.has_focus() {
+            p.rect_filled(
+                rect,
+                5,
+                if id == page {
+                    c.button_pressed
+                } else {
+                    c.button_hot
+                },
+            );
+        }
+        if resp.has_focus() {
+            p.rect_stroke(
+                rect,
+                5,
+                egui::Stroke::new(1., c.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+        winui::fit(
+            ui,
+            &p,
+            o.x + 21.,
+            o.y + y + 20.,
+            name,
+            if id == page { c.accent } else { c.text },
+            o.x + 161.,
+            ("preferences-name", id),
+        );
+        if resp.clicked() {
+            next = Some(id);
+        }
+    }
+    next
+}
+
 fn tabs(ui: &mut Ui, o: Pos2, page: usize) -> Option<usize> {
     // (page, label, x0, x1, label x): the rows never move sideways, only swap front and back.
     // Remote (#141, ours) joins the first row, which is sized by its labels since.
@@ -4260,6 +4351,12 @@ fn header(
 ) {
     let p = ui.painter().clone();
     icon.image(true).paint_at(ui, r(o, 21.0, 54.0, 32.0, 32.0));
+    if crate::theme::jetril() {
+        let font = egui::FontId::new(14., egui::FontFamily::Name("Heading".into()));
+        let shown = winui::ellipsize(&p, &font, crate::i18n::t(title), 335.);
+        winui::text_font(&p, font, o.x + 65., o.y + 73., &shown, LIGHT_TEXT());
+        return;
+    }
     let font = if bold {
         winui::tahoma_bold()
     } else {

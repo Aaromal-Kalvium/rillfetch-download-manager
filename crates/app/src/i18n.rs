@@ -373,7 +373,7 @@ fn branded(label: &str) -> &str {
     if !label.contains("MDM") && !label.contains("Mister Download Manager") {
         return label;
     }
-    static LABELS: OnceLock<std::collections::HashMap<&'static str, String>> = OnceLock::new();
+    static LABELS: OnceLock<std::collections::HashMap<String, String>> = OnceLock::new();
     LABELS
         .get_or_init(|| {
             catalogs()
@@ -381,7 +381,11 @@ fn branded(label: &str) -> &str {
                 .flat_map(|(_, _, text)| text.lines())
                 .flat_map(|line| line.split('\t'))
                 .filter(|v| v.contains("MDM") || v.contains("Mister Download Manager"))
-                .map(|v| (v, brand_text(v)))
+                .flat_map(|v| [v.to_owned(), v.replace("\\n", "\n").replace("\\t", "\t")])
+                .map(|v| {
+                    let branded = brand_text(&v);
+                    (v, branded)
+                })
                 .collect()
         })
         .get(label)
@@ -391,6 +395,7 @@ fn branded(label: &str) -> &str {
 #[test]
 fn jetril_dialog_labels() {
     for label in [
+        "Mister Download Manager writes every connection straight into the final\nfile (a sparse part file next to it), so no temporary directory and no\nassembling step are needed.",
         "Mister Download Manager crash report",
         "Mister Download Manager stopped responding",
         "End and restart MDM",

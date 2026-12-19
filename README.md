@@ -1,10 +1,18 @@
-# Jetril for Windows - Preview 15 development
+# Jetril for Windows - Preview 20 development
 
 Jetril is an independent fork of [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager). It can split a supported file across Wi-Fi, Ethernet and USB tethering. One connection is enough for ordinary downloads. The server must support byte ranges for bonding, and combining connections can be slower on some networks.
 
-**Modified 18 December 2026.** This source snapshot packages the 0.5.2-based Jetril changes, including the Windows dashboard, multi-adapter range scheduling, adapter budgets, persistent transfer graphs, Link Grabber recovery, page import and a local signed update flow. See [Changes and licensing](NOTICE.md). Original credits and warranty notices remain in place.
+**Modified 19 December 2026.** This source snapshot packages the 0.5.2-based Jetril changes, including the Windows dashboard, multi-adapter range scheduling, adapter budgets, persistent transfer graphs, Link Grabber recovery, page import and a local signed update flow. See [Changes and licensing](NOTICE.md). Original credits and warranty notices remain in place.
 
-## Download Jetril Preview 14
+## Using the Preview 20 workspace
+
+Paste a batch with **Ctrl+V** and review the links in Link Grabber. Expand a package to select individual files. Use **Pause package** for that group, or **Pause shown** when a filter limits the list. **Pause file** and **Resume file** control a single part in an expanded package. Starting the queue keeps manual pauses in place during the session. **Pause all** affects the entire queue. When every pending file is paused, **Resume all** releases those pauses.
+
+Open Settings to configure network bonding, destination folders and browser integration. Narrow windows use tabs in place of the settings sidebar.
+
+## Earlier release (Preview 14)
+
+The downloads below predate the Preview 20 interface.
 
 [Windows x64 Setup](https://github.com/Aaromal-Kalvium/jetril-download-manager/releases/download/preview-14/Jetril-Preview-14-Windows-x64-Setup.exe) | [Portable ZIP](https://github.com/Aaromal-Kalvium/jetril-download-manager/releases/download/preview-14/Jetril-Preview-14-Windows-x64-Portable.zip) | [Source and checksums](https://github.com/Aaromal-Kalvium/jetril-download-manager/releases/tag/preview-14)
 

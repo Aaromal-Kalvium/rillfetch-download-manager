@@ -30,7 +30,7 @@ jobs:
       - run: cargo clippy --locked -p mdm-engine -p mdm-app --all-targets
       - run: cargo test --locked -p mdm-engine --lib --test e2e
       - run: >-
-          cargo test --locked -p mdm-app --bin misterdownloadmanager -- live_limits batch_crash app::jetril settings:: grabber dialogs:: help:: crashui::
+          cargo test --locked -p mdm-app --bin misterdownloadmanager -- live_limits live_package_pause batch_crash app::jetril settings:: grabber dialogs:: help:: crashui::
       - run: cargo build --locked -p mdm-crash --example crashy
       - run: cargo test --locked -p mdm-crash --lib --test e2e
   audit:

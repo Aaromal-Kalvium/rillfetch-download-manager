@@ -17,7 +17,7 @@ use crate::model::{Category, category_folder};
 use crate::transfer::Imported;
 use crate::winui::{self, ButtonKind, LIGHT_BG, LIGHT_TEXT, fill_l as fill, r, text};
 
-const ROW: f32 = 18.0;
+const ROW: f32 = 24.0;
 /// The top of the window's last row of buttons (Add to queue, Start, Cancel).
 const BUTTONS_Y: f32 = 446.0;
 /// Links looked up at once, and at once from one host.
@@ -943,14 +943,38 @@ impl Grabber {
         if self.links.iter().any(|l| l.state == LinkState::Checking) {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        let tall = crate::dialogs::shown_size(ctx, [664., 650.])[1] >= 650.;
+        let extra = if tall { 64. } else { 0. };
         let out = window(
             ctx,
             "grabber",
             "Link grabber",
-            [640.0, BUTTONS_Y + 100.0],
+            [664.0, BUTTONS_Y + 140.0 + extra],
             true,
             LIGHT_BG(),
-            |ui, o| self.body(ui, o),
+            |ui, o| {
+                let p = ui.painter().clone();
+                let c = crate::theme::colors();
+                winui::text_font(
+                    &p,
+                    egui::FontId::new(18., egui::FontFamily::Name("Heading".into())),
+                    o.x + 23.,
+                    o.y + 27.,
+                    crate::i18n::t("Link grabber"),
+                    c.text,
+                );
+                let files = self.links.len();
+                let packages = self.packages.len();
+                winui::text_right(
+                    &p,
+                    o.x + 641.,
+                    o.y + 26.,
+                    &format!("Packages   {packages}      Links   {files}"),
+                    c.muted,
+                );
+                let o = o + vec2(12., 36.);
+                self.body(ui, o, extra)
+            },
         );
         if !matches!(out, Outcome::Open)
             || self.last_check.is_none_or(|t| t.elapsed().as_secs() >= 2)
@@ -965,7 +989,7 @@ impl Grabber {
         }
     }
 
-    fn body(&mut self, ui: &mut Ui, o: Pos2) -> Outcome<bool> {
+    fn body(&mut self, ui: &mut Ui, o: Pos2, extra: f32) -> Outcome<bool> {
         let focused = ui.input(|i| i.viewport().focused);
         for link in &mut self.links {
             if !self.check_enabled {
@@ -1204,7 +1228,7 @@ impl Grabber {
                 egui::RichText::new("Archive parts · Check totals and numbering…")
             } else {
                 egui::RichText::new(format!(
-                    "Check archive parts ({} warnings) · {}",
+                    "Check archive parts ({}) · {}",
                     gaps.len(),
                     gaps[0]
                 ))
@@ -1261,7 +1285,7 @@ impl Grabber {
             let [ready, waiting, offline, expired, browser, attention] = counts;
             let y = 30.0 + shift;
             let summary = format!(
-                "Ready {ready} · Pending {waiting} · Offline {offline} · Expired {expired} · Browser {browser} · Retry {attention}"
+                "Ready {ready}    Pending {waiting}    Offline {offline}    Expired {expired}    Browser {browser}    Retry {attention}"
             );
             ui.put(
                 Rect::from_min_size(o + vec2(11.0, y), vec2(488.0, 22.0)),
@@ -1285,9 +1309,13 @@ impl Grabber {
         };
         self.list(
             ui,
-            Rect::from_min_size(o + vec2(11.0, 30.0 + shift), vec2(618.0, 258.0 - shift)),
+            Rect::from_min_size(
+                o + vec2(11.0, 30.0 + shift),
+                vec2(618.0, 258.0 + extra - shift),
+            ),
         );
 
+        let o = o + vec2(0., extra);
         // Under the list: Hide web pages, the count, Check all / Uncheck all.
         let mut hide = self.hide_pages;
         // i18n: Link grabber check box (IDM's "Hide HTML files"): links to web pages are not shown
@@ -1422,14 +1450,36 @@ impl Grabber {
             ui.put(
                 at(12.0, 23.0, 610.0),
                 egui::Label::new(
-                    "Only ready files start when checks are on. Unresolved files stay in this review.",
+                    "Unresolved links stay here for review when you start a download.",
                 ),
             );
         }
-        let any = self
+        let ready = self
             .links
             .iter()
-            .any(|l| l.will_queue(self.check_enabled, self.hide_pages));
+            .filter(|l| l.will_queue(self.check_enabled, self.hide_pages))
+            .count();
+        let any = ready > 0;
+        p.rect_filled(
+            r(o, 11., BUTTONS_Y + 63., 618., 1.),
+            0,
+            crate::theme::colors().group_line,
+        );
+        let summary = if ready == 0 {
+            "No files selected for the queue".to_owned()
+        } else {
+            format!("Ready to queue   {ready} / {}", self.links.len())
+        };
+        winui::fit(
+            ui,
+            &p,
+            o.x + 12.,
+            o.y + BUTTONS_Y + 84.,
+            &summary,
+            winui::MUTED(),
+            o.x + 302.,
+            "queue-summary",
+        );
         let kind = |default: bool| match (any, default) {
             (false, _) => ButtonKind::Disabled,
             (true, true) => ButtonKind::Default,
@@ -1537,12 +1587,12 @@ impl Grabber {
                 ROW,
                 &mut st,
                 |ui, clip, k, row, look| {
-                    let top = row.top();
+                    let top = row.top() + (ROW - 18.) / 2.;
                     match rows[k] {
                         Row::Pkg(n) => {
                             let pk = &packages[n];
                             let x = row.left() + 6.0;
-                            let arrow = Rect::from_min_size(pos2(x, top), vec2(14.0, ROW));
+                            let arrow = Rect::from_min_size(pos2(x, row.top()), vec2(14.0, ROW));
                             if ui
                                 .interact(
                                     winui::rect(arrow),
@@ -1749,13 +1799,20 @@ impl Grabber {
         let enabled = has(self.current);
         // i18n: Link grabber: the box that edits the selected package
         let caption = crate::i18n::t("Package");
-        let cw = winui::text_width(&p, caption);
+        let cw = winui::text_width_font(&p, winui::tahoma_bold(), caption);
         winui::group_box(
             &p,
             r(o, 11.0, 330.0, 618.0, 106.0),
             Some((o.x + 18.0, o.x + 22.0 + cw)),
         );
-        text(&p, o.x + 20.0, o.y + 334.0, caption, LIGHT_TEXT());
+        winui::text_font(
+            &p,
+            winui::tahoma_bold(),
+            o.x + 20.0,
+            o.y + 334.0,
+            caption,
+            LIGHT_TEXT(),
+        );
         let mut blank = (String::new(), String::new(), String::new(), false, false);
         let pk = self.packages.get_mut(self.current).filter(|_| enabled);
         let (name, folder, password, extract, delete) = match pk {

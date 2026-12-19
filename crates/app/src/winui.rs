@@ -247,7 +247,7 @@ pub fn banner(
     // `r` gives the rect where it is on screen (mirrored in RTL): the logo at the start side.
     p.rect_filled(r(o, 0.0, 0.0, w, h), 0.0, FIELD());
     fill_l(p, o.x, o.y + h, o.x + w - 1.0, o.y + h, FIELD_EDGE());
-    egui::Image::new(egui::include_image!("../assets/icons/app/mdm-48.png"))
+    egui::Image::new(egui::include_image!("../assets/icons/app/jetril-48.png"))
         .paint_at(ui, r(o, 18.0, 18.0, 48.0, 48.0));
     // The headline on one line: cut with "..." at the far edge (a long translation), whole on
     // hover.
@@ -3211,6 +3211,9 @@ pub fn group_box(p: &Painter, rc: Rect, gap: Option<(f32, f32)>) {
         }
         None => hline(p, l, rr, t, GROUP_LINE()),
     }
+    if crate::theme::jetril() && gap.is_some() {
+        return;
+    }
     vline(p, l, t, b, GROUP_LINE());
     vline(p, rr, t, b, GROUP_LINE());
     hline(p, l, rr, b, GROUP_LINE());
@@ -3812,6 +3815,11 @@ struct Face {
 /// A button's colours for `kind` in `state`, from `c` (a theme's variant). The states are
 /// decided here, once for every button: the pressed one flattens its bottom edge.
 fn button_colors(kind: ButtonKind, state: State, c: &crate::palette::Palette) -> Face {
+    let kind = if crate::theme::jetril() && kind == ButtonKind::Default {
+        ButtonKind::Accent
+    } else {
+        kind
+    };
     button_colors_in(kind, state, c, crate::theme::current().controls.button)
 }
 
@@ -4968,6 +4976,10 @@ pub fn radio_keys(ui: &Ui, group: &[Response]) -> Option<usize> {
 /// white line 1 px longer so it covers the far end.
 pub fn etched_h(p: &Painter, x: f32, y: f32, w: f32) {
     let x = rect(Rect::from_min_size(pos2(x, y), vec2(w, 2.0))).left();
+    if crate::theme::jetril() {
+        hline(p, x, x + w - 1., y, GROUP_LINE());
+        return;
+    }
     hline(p, x, x + w - 2.0, y, ETCH_SHADOW());
     px(p, x + w - 1.0, y, ETCH_LIGHT());
     hline(p, x, x + w - 1.0, y + 1.0, ETCH_LIGHT());
@@ -5079,11 +5091,13 @@ pub fn tabs_light(
     );
     fill(&p, l, t, rr, b, LIGHT_PAGE());
     hline(&p, l, rr, t, border);
-    hline(&p, l, rr, b, border);
-    vline(&p, l, t, b, border);
-    vline(&p, rr, t, b, border);
-    fill(&p, rr + 1.0, t, rr + 2.0, b + 1.0, shadow);
-    hline(&p, l, rr + 2.0, b + 1.0, shadow);
+    if !crate::theme::jetril() {
+        hline(&p, l, rr, b, border);
+        vline(&p, l, t, b, border);
+        vline(&p, rr, t, b, border);
+        fill(&p, rr + 1.0, t, rr + 2.0, b + 1.0, shadow);
+        hline(&p, l, rr + 2.0, b + 1.0, shadow);
+    }
     // (selected range, unselected range, label x, label shown), from the client origin.
     type Placed = ((f32, f32), (f32, f32), f32, String);
     let placed: Vec<Placed> = if tabs.iter().all(|t| crate::i18n::t(t.label) == t.label) {
@@ -5161,15 +5175,31 @@ pub fn tabs_light(
         } else {
             shadow
         };
-        fill(&p, x0, y0, x1, t, face);
-        hline(&p, x0 + 1.0, x1 - 1.0, y0, border);
-        vline(&p, x0, y0 + 1.0, t, border);
-        vline(&p, x1, y0 + 1.0, t, border);
-        if sel {
-            // Open at the bottom: the pane's top line stops at the tab.
-            hline(&p, x0 + 1.0, x1 - 1.0, t, LIGHT_PAGE());
+        if crate::theme::jetril() {
+            if resp.hovered() {
+                fill(&p, x0, y0, x1, t - 1., crate::theme::colors().button_hot);
+            }
+            if sel {
+                fill(
+                    &p,
+                    x0 + 2.,
+                    t - 1.,
+                    x1 - 2.,
+                    t,
+                    crate::theme::colors().accent,
+                );
+            }
         } else {
-            hline(&p, x0, x1, t, border);
+            fill(&p, x0, y0, x1, t, face);
+            hline(&p, x0 + 1.0, x1 - 1.0, y0, border);
+            vline(&p, x0, y0 + 1.0, t, border);
+            vline(&p, x1, y0 + 1.0, t, border);
+            if sel {
+                // Open at the bottom: the pane's top line stops at the tab.
+                hline(&p, x0 + 1.0, x1 - 1.0, t, LIGHT_PAGE());
+            } else {
+                hline(&p, x0, x1, t, border);
+            }
         }
         let base = if sel {
             rc.top() + 13.0
@@ -5177,7 +5207,17 @@ pub fn tabs_light(
             rc.top() + 15.0
         };
         let full = crate::i18n::t(tab.label);
-        let drawn = text(&p, o.x + label_x, base, shown, LIGHT_TEXT());
+        let drawn = text(
+            &p,
+            o.x + label_x,
+            base,
+            shown,
+            if sel && crate::theme::jetril() {
+                crate::theme::colors().accent
+            } else {
+                LIGHT_TEXT()
+            },
+        );
         // Over the tab's face (drawn before it, the face hid it).
         show_focus(ui, &resp, hit.shrink(2.0));
         if shown != full {
@@ -6116,7 +6156,7 @@ pub mod caption {
             } else {
                 pos2(rect.left() + 16.0, rect.center().y)
             };
-            egui::Image::new(egui::include_image!("../assets/icons/app/mdm-32.png"))
+            egui::Image::new(egui::include_image!("../assets/icons/app/jetril-32.png"))
                 .paint_at(ui, Rect::from_center_size(icon_c.round(), vec2(16.0, 16.0)));
         }
         let font = if st.bold {

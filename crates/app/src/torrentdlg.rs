@@ -547,6 +547,18 @@ impl TorrentDialog {
 
         self.file_list(ui, r(o, 11.0, 58.0, 578.0, 262.0));
 
+        if self.meta.is_none() && !busy && self.error.is_none() && self.source.is_empty() {
+            winui::fit(
+                ui,
+                &p,
+                o.x + 11.,
+                line,
+                crate::i18n::t("Paste a magnet link or choose a .torrent file."),
+                winui::MUTED(),
+                o.x + 589.,
+                "torrent-source-tip",
+            );
+        }
         // Select all / none, each as wide as its label in this language (#192), and what is chosen.
         let has = self.meta.is_some();
         let [all_at, none_at] = winui::buttons_from_left(
@@ -604,6 +616,10 @@ impl TorrentDialog {
             );
         }
 
+        // Keep the destination and start controls outside the file tree.
+        let c = crate::theme::colors();
+        p.rect_filled(r(o, 11., 354., 578., 1.), 0, c.group_line);
+        p.rect_filled(r(o, 11., 414., 578., 1.), 0, c.group_line);
         // Where.
         text(&p, o.x + 11.0, o.y + 375.0, folder_label, winui::TEXT());
         if winui::edit(
@@ -674,7 +690,7 @@ impl TorrentDialog {
         let ready = has && count > 0 && !self.folder.trim().is_empty() && !busy;
         let now = winui::button(
             ui,
-            r(o, now_at.0, 428.0, now_at.1, 21.0),
+            r(o, now_at.0, 425.0, now_at.1, 28.0),
             "Download Now",
             kind(ready, true),
             false,
@@ -684,7 +700,7 @@ impl TorrentDialog {
             || (ready && winui::enter_pressed(ui));
         let later = winui::button(
             ui,
-            r(o, later_at.0, 428.0, later_at.1, 21.0),
+            r(o, later_at.0, 425.0, later_at.1, 28.0),
             // i18n: button: add it now, start downloading later
             "Later",
             kind(ready, false),
@@ -694,7 +710,7 @@ impl TorrentDialog {
         .clicked();
         let cancel = winui::button(
             ui,
-            r(o, cancel_at.0, 428.0, cancel_at.1, 21.0),
+            r(o, cancel_at.0, 425.0, cancel_at.1, 28.0),
             "Cancel",
             ButtonKind::Normal,
             false,
